@@ -8,6 +8,8 @@ const API_BASE = import.meta.env.VITE_API_BASE || "http://127.0.0.1:8000";
 
 export default function App() {
   // === 基础聊天与系统状态（已帮你写好）===
+  const [sessions, setSessions] = useState([]);
+  const [activeSessionId, setActiveSessionId] = useState(1);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -38,10 +40,10 @@ export default function App() {
 
   const bottomRef = useRef(null);
 
-  // 页面一打开自动拉取：引擎状态 + 历史对话 + 向量知识库状态
+  // 页面一打开自动拉取：引擎状态 + 会话列表 + 向量知识库状态
   useEffect(() => {
     loadStatus();
-    loadHistory();
+    initSessions();
     loadDocsStatus();
   }, []);
 
@@ -62,9 +64,66 @@ export default function App() {
     }
   }
 
-  async function loadHistory() {
+  async function initSessions() {
     try {
-      const res = await fetch(`${API_BASE}/history`);
+      const res = await fetch(`${API_BASE}/sessions`);
+      const data = await res.json();
+      const list = data.sessions || [];
+      setSessions(list);
+      if (list.length > 0) {
+        setActiveSessionId(list[0].id);
+        loadHistory(list[0].id);
+      }
+    } catch {
+      // 错误提示已在 loadStatus 中展示
+    }
+  }
+
+  async function loadSessions() {
+    try {
+      const res = await fetch(`${API_BASE}/sessions`);
+      const data = await res.json();
+      setSessions(data.sessions || []);
+    } catch {
+      // 忽略
+    }
+  }
+
+  async function handleNewSession() {
+    if (loading) return;
+    const res = await fetch(`${API_BASE}/sessions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "新对话" }),
+    });
+    const data = await res.json();
+    await loadSessions();
+    setActiveSessionId(data.id);
+    setMessages([]);
+  }
+
+  function handleSelectSession(sid) {
+    if (loading || sid === activeSessionId) return;
+    setActiveSessionId(sid);
+    loadHistory(sid);
+  }
+
+  async function handleDeleteSession(e, sid) {
+    e.stopPropagation();
+    if (loading) return;
+    const res = await fetch(`${API_BASE}/sessions/${sid}`, { method: "DELETE" });
+    const data = await res.json();
+    const list = data.sessions || [];
+    setSessions(list);
+    if (sid === activeSessionId && list.length > 0) {
+      setActiveSessionId(list[0].id);
+      loadHistory(list[0].id);
+    }
+  }
+
+  async function loadHistory(sid = activeSessionId) {
+    try {
+      const res = await fetch(`${API_BASE}/history?session_id=${sid}`);
       const data = await res.json();
       setMessages(data.messages || []);
     } catch {
@@ -111,7 +170,7 @@ export default function App() {
   }
 
   async function handleClearHistory() {
-    await fetch(`${API_BASE}/history`, { method: "DELETE" });
+    await fetch(`${API_BASE}/history?session_id=${activeSessionId}`, { method: "DELETE" });
     setMessages([]);
   }
 
@@ -145,7 +204,8 @@ export default function App() {
         message: text,
         engine: engine,
         model: selectedModel,
-        use_rag: useRag
+        use_rag: useRag,
+        session_id: activeSessionId,
       };
 
       const res = await fetch(`${API_BASE}/chat/stream`, {
@@ -173,8 +233,9 @@ export default function App() {
         });
       }
 
-      // 流式结束后，拉取最新 SQLite 记录（拿到后端精准记录的 TTFT 与 tokens/s 勋章！）和显存状态
-      await loadHistory();
+      // 流式结束后，拉取当前会话最新记录（测速勋章）、刷新侧边栏自动标题与显存状态
+      await loadHistory(activeSessionId);
+      await loadSessions();
       await loadStatus();
     } catch {
       setMessages((prev) => {
@@ -206,6 +267,42 @@ export default function App() {
           >
             刷新
           </button>
+        </div>
+
+        {/* 0. v2.0 多会话窗口管理（新建 / 切换 / 删除） */}
+        <div className="space-y-2 border-b border-slate-800 pb-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-400">💬 对话窗口</span>
+            <button
+              onClick={handleNewSession}
+              disabled={loading}
+              className="rounded-lg bg-emerald-600/90 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
+            >
+              + 新建对话
+            </button>
+          </div>
+          <div className="max-h-36 overflow-y-auto space-y-1 pr-0.5">
+            {sessions.map((s) => (
+              <div
+                key={s.id}
+                onClick={() => handleSelectSession(s.id)}
+                className={`group flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs cursor-pointer transition ${
+                  s.id === activeSessionId
+                    ? "bg-slate-800 text-white border border-slate-700"
+                    : "text-slate-400 hover:bg-slate-800/50 hover:text-slate-200"
+                }`}
+              >
+                <span className="truncate flex-1">{s.title}</span>
+                <button
+                  onClick={(e) => handleDeleteSession(e, s.id)}
+                  title="删除该会话"
+                  className="ml-2 text-slate-500 hover:text-rose-400 opacity-0 group-hover:opacity-100 transition cursor-pointer"
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
 
         {/* 1. 双引擎实时状态灯 */}

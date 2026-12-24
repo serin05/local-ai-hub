@@ -8,6 +8,7 @@
 
 ## ✨ 核心亮点
 
+- **💬 多会话窗口管理（v2.0 新增）**：基于 SQLite 双表关联（`sessions` + `messages`）与无损自动迁移，支持像 ChatGPT 一样新建/切换/多表联动删除多个独立记忆窗口，首句提问自动生成会话标题。
 - **🖥️ 本地 GPU ⇄ ☁️ 云端 API 双引擎热切换**：统一 OpenAI 流式协议路由，无需改代码即可在本地 Ollama（免费、隐私、断网可用）与云端 DeepSeek 之间一键切换并同台对比。
 - **📊 实时推理性能监控（Telemetry）**：后端流式解析时精准记录每条回复的 **首字延迟（TTFT）**、**总耗时** 与 **生成速度（tokens/s）** 写入 SQLite，同时通过 `/status` 实时展示本机 Ollama 显存热驻留状态（VRAM MB）。
 - **🧠 真·纯离线语义向量 RAG 知识库**：
@@ -34,6 +35,7 @@ React 19 + Vite + Tailwind 工作台 (frontend/，开发 5173 / Docker 8080)
     │  引擎切换 / 显存监控 / 语义 RAG 开关 / 流式接收 / 测速勋章展示
     ▼  HTTP + JSON / Streaming SSE
 FastAPI 双引擎后端 (backend/server.py，端口 8000)
+    ├── GET/POST/DELETE /sessions ──► 多会话窗口管理（自动迁移 + 多表联动删除 + 首句自动命名）
     ├── GET    /status       ──► 检测本机 Ollama 模型、热驻留显存与云端 Key 状态
     ├── POST   /upload       ──► pypdf 提取 → 滑窗切片 → bge-m3 向量化入 SQLite
     ├── GET    /rag/search   ──► 1024 维余弦相似度 Top-K 语义召回调试

@@ -15,7 +15,16 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 import requests
 
-from db import init_db, load_messages, save_message, clear_messages
+from db import (
+    init_db,
+    create_session,
+    list_sessions,
+    delete_session,
+    rename_session,
+    load_messages,
+    save_message,
+    clear_messages,
+)
 from vector_rag import (
     EMBED_MODEL,
     init_vector_db,
@@ -57,6 +66,11 @@ class ChatRequest(BaseModel):
     engine: str = "local"              # "local"（本地 Ollama）或 "cloud"（云端 DeepSeek）
     model: str = DEFAULT_LOCAL_MODEL   # 本地可切换不同模型，云端固定 deepseek-chat
     use_rag: bool = True               # 是否开启本地语义向量知识库检索
+    session_id: int = 1                # v2.0：当前所属会话窗口 ID
+
+
+class SessionCreate(BaseModel):
+    title: str = "新对话"
 
 
 # === 🌟 TODO 1（核心路由函数，只需 6～8 行！）：根据 engine 切换「本地显卡」还是「云端 API」===
@@ -115,6 +129,32 @@ def get_status():
     }
 
 
+# === 接口 1.2（v2.0 新增）：多会话窗口管理（新建 / 列表 / 删除）===
+@app.get("/sessions")
+def get_sessions():
+    sessions = list_sessions()
+    if not sessions:
+        create_session("默认对话")
+        sessions = list_sessions()
+    return {"sessions": sessions}
+
+
+@app.post("/sessions")
+def new_session(req: SessionCreate):
+    new_id = create_session(req.title)
+    return {"id": new_id, "title": req.title}
+
+
+@app.delete("/sessions/{session_id}")
+def remove_session(session_id: int):
+    delete_session(session_id)
+    sessions = list_sessions()
+    if not sessions:
+        create_session("默认对话")
+        sessions = list_sessions()
+    return {"success": True, "sessions": sessions}
+
+
 # === 接口 1.5（M3 新增）：纯离线语义向量知识库管理（上传 / 状态 / 清空 / 检索测试）===
 @app.post("/upload")
 async def upload_doc(file: UploadFile = File(...)):
@@ -164,7 +204,8 @@ def chat_stream(req: ChatRequest):
             yield "⚠️ 云端 DeepSeek 未配置 DEEPSEEK_API_KEY，请在根目录 .env 中填写后再试。"
         return StreamingResponse(err_gen(), media_type="text/plain; charset=utf-8")
 
-    db_rows = load_messages()
+    db_rows = load_messages(req.session_id)
+    is_first_message = len(db_rows) == 0
 
     # M3：如果开启了 RAG 且向量库有命中片段，自动拼成参考资料交给大模型（本地/云端都适用！）
     hits = search_semantic_top_k(req.message, top_k=3) if req.use_rag else []
@@ -246,8 +287,21 @@ def chat_stream(req: ChatRequest):
                 #   2) 保存 AI 回复与速度：
                 #      save_message("assistant", full_reply, req.engine, target_model, ttft_ms, elapsed_ms, tps)
                 # 请在下面写出 TODO 2（写完删掉 pass！）：
-                save_message("user", req.message, req.engine, target_model)
-                save_message("assistant", full_reply, req.engine, target_model, ttft_ms, elapsed_ms, tps)
+                save_message("user", req.message, req.engine, target_model, session_id=req.session_id)
+                save_message(
+                    "assistant",
+                    full_reply,
+                    req.engine,
+                    target_model,
+                    ttft_ms,
+                    elapsed_ms,
+                    tps,
+                    session_id=req.session_id,
+                )
+                # 如果是新窗口的第 1 句对话，像 ChatGPT 一样自动用首句作为会话标题！
+                if is_first_message:
+                    auto_title = req.message.strip()[:16] or "新对话"
+                    rename_session(req.session_id, auto_title)
 
         except requests.RequestException:
             yield f"\n⚠️ 无法连接到 {req.engine} 引擎（请检查本地 Ollama 是否运行或网络连接）。"
@@ -255,14 +309,14 @@ def chat_stream(req: ChatRequest):
     return StreamingResponse(generate(), media_type="text/plain; charset=utf-8")
 
 
-# === 接口 3：查询 & 清空历史记录（每条自带 engine / model / ttft_ms / tokens_per_sec！）===
+# === 接口 3：按会话查询 & 清空历史记录（每条自带 engine / model / ttft_ms / tokens_per_sec！）===
 @app.get("/history")
-def history():
-    rows = load_messages()
-    return {"count": len(rows), "messages": rows}
+def history(session_id: int = 1):
+    rows = load_messages(session_id)
+    return {"session_id": session_id, "count": len(rows), "messages": rows}
 
 
 @app.delete("/history")
-def delete_history():
-    clear_messages()
-    return {"success": True, "msg": "历史记录已清空"}
+def delete_history(session_id: int = 1):
+    clear_messages(session_id)
+    return {"success": True, "msg": "当前会话记录已清空"}
