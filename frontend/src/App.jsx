@@ -3,6 +3,13 @@
 // 写完 2 个小 TODO（共 7 行）后，我会把整份 App.jsx 逐块给你讲透！
 
 import { useState, useEffect, useRef } from "react";
+// === 🌟 v2.1 TODO 1（2 行！）：导入刚装好的两个 Markdown 组件库 ===
+//   import ReactMarkdown from "react-markdown";
+//   import remarkGfm from "remark-gfm";
+// 请在下面写出 2 行 import：
+import ReactMarkdown from "react-markdown" ;
+import remarkGfm from "remark-gfm";
+
 
 const API_BASE = import.meta.env.VITE_API_BASE || "http://127.0.0.1:8000";
 
@@ -465,13 +472,29 @@ export default function App() {
               className={`flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}
             >
               <div
-                className={`max-w-2xl whitespace-pre-wrap rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                className={`max-w-2xl rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                   msg.role === "user"
-                    ? "bg-blue-600 text-white rounded-br-sm"
-                    : "bg-slate-800/90 text-slate-100 rounded-bl-sm border border-slate-700/60"
+                    ? "bg-blue-600 text-white rounded-br-sm whitespace-pre-wrap"
+                    : "bg-slate-800/90 text-slate-100 rounded-bl-sm border border-slate-700/60 markdown-body"
                 }`}
               >
-                {msg.content || (loading && idx === messages.length - 1 ? "思考中..." : "")}
+                {/* === 🌟 v2.1 TODO 2（3 行！）：用户消息照旧显示原文，AI 消息交给 <ReactMarkdown> 渲染！ ===
+                    提示：把下面一行替换成三元判断：
+                      {msg.role === "user" ? (
+                        msg.content
+                      ) : (
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                          {msg.content || (loading && idx === messages.length - 1 ? "思考中..." : "")}
+                        </ReactMarkdown>
+                      )}
+                */}
+                                {msg.role === "user" ? (
+                  msg.content
+                ) : (
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                    {msg.content || (loading && idx === messages.length - 1 ? "思考中..." : "")}
+                  </ReactMarkdown>
+                )}
               </div>
 
               {/* 每条 AI 回复下方显示专属推理测速勋章！ */}

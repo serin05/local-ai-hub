@@ -18,7 +18,7 @@
 - **🧠 真·纯离线语义向量 RAG 知识库**：
   - 使用本地 **`bge-m3`**（1024 维，仅占 ~363 MB 显存）将上传的 `.pdf` / `.txt` / `.md` 切片向量化存入 SQLite；
   - 纯 Python 实现**余弦相似度检索（Cosine Similarity）**与动态相似度阈值过滤（`min_score=0.45`），即使问题与文档 **0 字重合** 也能按语义精准召回并附带来源文件引用。
-- **⚛️ 现代工程化前端 & 🐳 容器化部署**：React 19 + Vite 6 + Tailwind CSS v4 暗黑工作台；内置 `Dockerfile` 与 `docker-compose.yml`，支持一键容器编排。
+- **⚛️ 现代工程化前端 & 🐳 容器化部署**：React 19 + Vite 6 + Tailwind CSS v4 暗黑工作台，集成 `react-markdown` + `remark-gfm` 支持标题、列表、表格与深色代码块实时渲染；内置 `Dockerfile` 与 `docker-compose.yml` 一键容器编排。
 
 ---
 
