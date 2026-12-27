@@ -12,6 +12,7 @@
 
 ## ✨ 核心亮点
 
+- **🤖 离线 Agentic RAG（v2.2 新增）**：为本地 `qwen2.5:7b` 与云端 DeepSeek 统一接入原生 OpenAI Function Calling 工具调用，由大模型自主决策调用本机时间、**安全 AST 数学计算器**（免疫 `eval` 注入）及 **`bge-m3` 语义向量知识库**，工具调用过程以 Markdown 引用徽章实时可视化流式展示。
 - **💬 多会话窗口管理（v2.0 新增）**：基于 SQLite 双表关联（`sessions` + `messages`）与无损自动迁移，支持像 ChatGPT 一样新建/切换/多表联动删除多个独立记忆窗口，首句提问自动生成会话标题。
 - **🖥️ 本地 GPU ⇄ ☁️ 云端 API 双引擎热切换**：统一 OpenAI 流式协议路由，无需改代码即可在本地 Ollama（免费、隐私、断网可用）与云端 DeepSeek 之间一键切换并同台对比。
 - **📊 实时推理性能监控（Telemetry）**：后端流式解析时精准记录每条回复的 **首字延迟（TTFT）**、**总耗时** 与 **生成速度（tokens/s）** 写入 SQLite，同时通过 `/status` 实时展示本机 Ollama 显存热驻留状态（VRAM MB）。
@@ -43,7 +44,7 @@ FastAPI 双引擎后端 (backend/server.py，端口 8000)
     ├── GET    /status       ──► 检测本机 Ollama 模型、热驻留显存与云端 Key 状态
     ├── POST   /upload       ──► pypdf 提取 → 滑窗切片 → bge-m3 向量化入 SQLite
     ├── GET    /rag/search   ──► 1024 维余弦相似度 Top-K 语义召回调试
-    ├── POST   /chat/stream  ──► 自动注入语义参考资料 → 路由本地/云端流式输出 → 落盘测速指标
+    ├── POST   /chat/stream  ──► Agentic RAG 双轮决策（时间/AST计算/bge-m3检索）→ 双引擎流式输出 → 落盘测速指标
     └── GET/DELETE /history  ──► 对话历史与性能指标持久化管理
     │                                          │
     ▼                                          ▼
@@ -99,7 +100,8 @@ docker compose up -d --build
 ```text
 local-ai-hub/
 ├── backend/
-│   ├── server.py          # FastAPI 双引擎路由、流式测速与 RAG 融合接口
+│   ├── server.py          # FastAPI 双引擎路由、Agentic RAG 流式循环与测速遥测
+│   ├── agent_tools.py     # 本地 Agent 工具集（时间 / 安全 AST 计算器 / 向量知识库检索工具）
 │   ├── vector_rag.py      # bge-m3 本地向量化、手写余弦相似度与 SQLite 向量库
 │   ├── db.py              # 对话与推理性能指标（TTFT / TPS）持久化封装
 │   └── m1_local_test.py   # 独立 Python 本地推理测速脚本

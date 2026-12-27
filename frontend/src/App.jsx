@@ -42,6 +42,7 @@ export default function App() {
   const [engine, setEngine] = useState("local")
   const [selectedModel, setSelectedModel] = useState("qwen2.5:7b")
   const [useRag, setUseRag] = useState(true)
+  const [useAgent, setUseAgent] = useState(true)
 
 
 
@@ -212,6 +213,7 @@ export default function App() {
         engine: engine,
         model: selectedModel,
         use_rag: useRag,
+        use_agent: useAgent,
         session_id: activeSessionId,
       };
 
@@ -385,8 +387,21 @@ export default function App() {
           )}
         </div>
 
-        {/* 3. 纯离线语义向量知识库（RAG） */}
+        {/* 3. 纯离线 Agentic RAG 工具与知识库 */}
         <div className="flex-1 flex flex-col gap-2.5 border-t border-slate-800 pt-3">
+          <label className="flex items-center justify-between text-xs cursor-pointer select-none">
+            <div>
+              <span className="font-medium text-slate-200">🤖 启用 AI Agent 工具</span>
+              <p className="text-[10px] text-slate-500">时间 · AST精准计算 · 自主查知识库</p>
+            </div>
+            <input
+              type="checkbox"
+              checked={useAgent}
+              onChange={(e) => setUseAgent(e.target.checked)}
+              className="h-4 w-4 accent-sky-500 cursor-pointer"
+            />
+          </label>
+
           <label className="flex items-center justify-between text-xs cursor-pointer select-none">
             <span className="font-medium text-slate-300">🧠 启用离线语义 RAG</span>
             <input
@@ -444,6 +459,9 @@ export default function App() {
               }`}
             >
               {engine === "local" ? `🟢 本地离线 · ${selectedModel}` : "🔵 云端 API · deepseek-chat"}
+            </span>
+            <span className="rounded-full bg-slate-800 px-2.5 py-1 text-[11px] text-slate-300">
+              {useAgent ? "🤖 Agent：开" : "🤖 Agent：关"}
             </span>
             <span className="rounded-full bg-slate-800 px-2.5 py-1 text-[11px] text-slate-300">
               {useRag ? "🧠 语义 RAG：开" : "💬 纯对话模式"}

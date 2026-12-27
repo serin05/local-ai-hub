@@ -35,6 +35,7 @@ from vector_rag import (
     clear_vector_docs,
     search_semantic_top_k,
 )
+from agent_tools import AGENT_TOOLS, execute_tool
 
 # 从项目根目录的 .env 安全加载配置（绝不硬编码密钥！）
 ROOT_ENV = Path(__file__).resolve().parent.parent / ".env"
@@ -66,6 +67,7 @@ class ChatRequest(BaseModel):
     engine: str = "local"              # "local"（本地 Ollama）或 "cloud"（云端 DeepSeek）
     model: str = DEFAULT_LOCAL_MODEL   # 本地可切换不同模型，云端固定 deepseek-chat
     use_rag: bool = True               # 是否开启本地语义向量知识库检索
+    use_agent: bool = True             # v2.2：是否开启 AI Agent 自主工具调用
     session_id: int = 1                # v2.0：当前所属会话窗口 ID
 
 
@@ -207,86 +209,156 @@ def chat_stream(req: ChatRequest):
     db_rows = load_messages(req.session_id)
     is_first_message = len(db_rows) == 0
 
-    # M3：如果开启了 RAG 且向量库有命中片段，自动拼成参考资料交给大模型（本地/云端都适用！）
-    hits = search_semantic_top_k(req.message, top_k=3) if req.use_rag else []
-    if hits:
-        system_prompt = "你是一个严谨的私有知识库助手，请优先依据【参考资料】回答，并在结尾注明参考来源文件名。"
-        context = "\n\n".join(
-            f"[来源:{h['filename']} | 语义相似度:{h['score']}] {h['content']}" for h in hits
-        )
-        user_prompt = f"【参考资料】\n{context}\n\n【用户问题】\n{req.message}"
-    else:
-        system_prompt = "你是一个简洁、准确、乐于助人的 AI 助手。"
-        user_prompt = req.message
-
-    messages = [{"role": "system", "content": system_prompt}]
-    for row in db_rows[-10:]:
-        messages.append({"role": row["role"], "content": row["content"]})
-    messages.append({"role": "user", "content": user_prompt})
-
     def generate():
-        payload = {
-            "model": target_model,
-            "messages": messages,
-            "stream": True,
-            "stream_options": {"include_usage": True},
-        }
         start_t = time.time()
         first_token_t = None
         full_reply = ""
         chunk_count = 0
         completion_tokens = 0
+        stream_needed = True
+
+        # 构造基础历史消息
+        history_msgs = [{"role": row["role"], "content": row["content"]} for row in db_rows[-10:]]
 
         try:
-            with requests.post(url, headers=headers, json=payload, stream=True, timeout=120) as res:
-                if res.status_code != 200:
-                    yield f"⚠️ 引擎返回错误（{req.engine} / {target_model}），状态码：{res.status_code}"
+            # === v2.2 模式 A：Agentic RAG（由大模型自主决策是否调用时间 / 计算 / 向量库工具！）===
+            if req.use_agent:
+                active_tools = (
+                    AGENT_TOOLS
+                    if req.use_rag
+                    else [t for t in AGENT_TOOLS if t["function"]["name"] != "search_knowledge_base"]
+                )
+                agent_sys = (
+                    "你是一个可以调用本地工具的智能 AI Agent。"
+                    "查当前日期时间请调用 get_current_time；精准数学计算请调用 calculate；"
+                    "询问私有文档/资料/笔记内容时请调用 search_knowledge_base。"
+                    "普通闲聊或通用常识无需调用工具，直接简洁回答。"
+                )
+                messages = [{"role": "system", "content": agent_sys}] + history_msgs + [
+                    {"role": "user", "content": req.message}
+                ]
+
+                plan_payload = {
+                    "model": target_model,
+                    "messages": messages,
+                    "tools": active_tools,
+                    "stream": False,
+                }
+                plan_res = requests.post(url, headers=headers, json=plan_payload, timeout=120)
+                if plan_res.status_code != 200:
+                    yield f"⚠️ Agent 决策请求失败（{req.engine} / {target_model}），状态码：{plan_res.status_code}"
                     return
 
-                for raw_line in res.iter_lines(decode_unicode=False):
-                    if not raw_line:
-                        continue
-                    line = raw_line.decode("utf-8", errors="ignore")
-                    if not line.startswith("data: "):
-                        continue
-                    chunk_str = line[6:].strip()
-                    if chunk_str == "[DONE]":
-                        break
-                    try:
-                        chunk_data = json.loads(chunk_str)
-                    except json.JSONDecodeError:
-                        continue
+                plan_data = plan_res.json()
+                ai_msg = plan_data["choices"][0]["message"]
+                tool_calls = ai_msg.get("tool_calls") or []
 
-                    # 如果服务端返回了精准 token 账单，优先采用
-                    usage = chunk_data.get("usage")
-                    if usage and usage.get("completion_tokens"):
-                        completion_tokens = usage["completion_tokens"]
+                if not tool_calls:
+                    # 无需工具：直接输出第 1 轮答案，不浪费二次请求！
+                    direct_text = ai_msg.get("content") or ""
+                    first_token_t = time.time()
+                    completion_tokens = plan_data.get("usage", {}).get("completion_tokens", 0)
+                    chunk_count = max(len(direct_text) // 2, 1)
+                    full_reply = direct_text
+                    yield direct_text
+                    stream_needed = False
+                else:
+                    # 大模型决定调用本地工具！依次执行并把可视化徽章实时推送给前端
+                    messages.append(ai_msg)
+                    for call in tool_calls:
+                        fn = call.get("function", {})
+                        tool_name = fn.get("name", "")
+                        raw_args = fn.get("arguments") or "{}"
+                        try:
+                            tool_args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                        except json.JSONDecodeError:
+                            tool_args = {}
 
-                    choices = chunk_data.get("choices") or []
-                    if not choices:
-                        continue
-                    piece = choices[0].get("delta", {}).get("content") or ""
-                    if piece:
+                        args_preview = ", ".join(f"{k}={v}" for k, v in tool_args.items())
+                        banner = f"> 🔧 **Agent 调用工具**：`{tool_name}({args_preview})`\n\n"
                         if first_token_t is None:
                             first_token_t = time.time()
-                        chunk_count += 1
-                        full_reply += piece
-                        yield piece
+                        full_reply += banner
+                        yield banner
+
+                        tool_result = execute_tool(tool_name, tool_args)
+                        messages.append({
+                            "role": "tool",
+                            "tool_call_id": call.get("id", "call_0"),
+                            "content": str(tool_result),
+                        })
+            else:
+                # === 模式 B：传统直连模式（根据 use_rag 开关决定是否直接拼知识库上下文）===
+                hits = search_semantic_top_k(req.message, top_k=3) if req.use_rag else []
+                if hits:
+                    system_prompt = "你是一个严谨的私有知识库助手，请优先依据【参考资料】回答，并在结尾注明参考来源文件名。"
+                    context = "\n\n".join(
+                        f"[来源:{h['filename']} | 语义相似度:{h['score']}] {h['content']}" for h in hits
+                    )
+                    user_prompt = f"【参考资料】\n{context}\n\n【用户问题】\n{req.message}"
+                else:
+                    system_prompt = "你是一个简洁、准确、乐于助人的 AI 助手。"
+                    user_prompt = req.message
+                messages = [{"role": "system", "content": system_prompt}] + history_msgs + [
+                    {"role": "user", "content": user_prompt}
+                ]
+
+            if stream_needed:
+                gen_stream_start = time.time()
+                payload = {
+                    "model": target_model,
+                    "messages": messages,
+                    "stream": True,
+                    "stream_options": {"include_usage": True},
+                }
+                with requests.post(url, headers=headers, json=payload, stream=True, timeout=120) as res:
+                    if res.status_code != 200:
+                        yield f"⚠️ 引擎返回错误（{req.engine} / {target_model}），状态码：{res.status_code}"
+                        return
+
+                    stream_first_t = None
+                    for raw_line in res.iter_lines(decode_unicode=False):
+                        if not raw_line:
+                            continue
+                        line = raw_line.decode("utf-8", errors="ignore")
+                        if not line.startswith("data: "):
+                            continue
+                        chunk_str = line[6:].strip()
+                        if chunk_str == "[DONE]":
+                            break
+                        try:
+                            chunk_data = json.loads(chunk_str)
+                        except json.JSONDecodeError:
+                            continue
+
+                        usage = chunk_data.get("usage")
+                        if usage and usage.get("completion_tokens"):
+                            completion_tokens = usage["completion_tokens"]
+
+                        choices = chunk_data.get("choices") or []
+                        if not choices:
+                            continue
+                        piece = choices[0].get("delta", {}).get("content") or ""
+                        if piece:
+                            now_t = time.time()
+                            if first_token_t is None:
+                                first_token_t = now_t
+                            if stream_first_t is None:
+                                stream_first_t = now_t
+                            chunk_count += 1
+                            full_reply += piece
+                            yield piece
+                gen_sec = max(time.time() - (stream_first_t or gen_stream_start), 0.01)
+            else:
+                gen_sec = max(time.time() - start_t, 0.01)
 
             if full_reply:
                 total_sec = max(time.time() - start_t, 0.01)
                 ttft_ms = int(((first_token_t or time.time()) - start_t) * 1000)
                 elapsed_ms = int(total_sec * 1000)
                 used_tokens = completion_tokens or chunk_count
-                gen_sec = max(time.time() - (first_token_t or start_t), 0.01)
                 tps = round(used_tokens / gen_sec, 1)
 
-                # === 🌟 TODO 2（只需 2 行！）：把本轮对话 + 真实测速指标存进 SQLite ===
-                # 提示：
-                #   1) 保存用户提问：save_message("user", req.message, req.engine, target_model)
-                #   2) 保存 AI 回复与速度：
-                #      save_message("assistant", full_reply, req.engine, target_model, ttft_ms, elapsed_ms, tps)
-                # 请在下面写出 TODO 2（写完删掉 pass！）：
                 save_message("user", req.message, req.engine, target_model, session_id=req.session_id)
                 save_message(
                     "assistant",
