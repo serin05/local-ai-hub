@@ -3,6 +3,7 @@
 #   cd backend
 #   uvicorn server:app --reload
 
+import asyncio
 import json
 import os
 import time
@@ -12,6 +13,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+import httpx
 from pydantic import BaseModel
 import requests
 
@@ -99,24 +101,28 @@ def get_engine_config(engine, model):
 
 
 
-# === 接口 1：查看系统健康状态（本地有哪些模型 + 云端密钥是否已配好）===
+# === 接口 1（v2.3 升级）：用 async def + httpx + asyncio.gather 并发检测系统状态！===
 @app.get("/status")
-def get_status():
+async def get_status():
+    t0 = time.time()
     local_models = []
     running_models = []
     ollama_online = False
     try:
-        r_tags = requests.get(f"{OLLAMA_BASE}/api/tags", timeout=3)
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            r_tags, r_ps = await asyncio.gather(
+                client.get(f"{OLLAMA_BASE}/api/tags"),
+                client.get(f"{OLLAMA_BASE}/api/ps"),
+            )
         if r_tags.status_code == 200:
             ollama_online = True
             local_models = [m["name"] for m in r_tags.json().get("models", [])]
-        r_ps = requests.get(f"{OLLAMA_BASE}/api/ps", timeout=3)
         if r_ps.status_code == 200:
             running_models = [
                 {"name": m["name"], "size_vram_mb": round(m.get("size_vram", 0) / 1048576)}
                 for m in r_ps.json().get("models", [])
             ]
-    except requests.RequestException:
+    except httpx.HTTPError:
         pass
 
     chat_models = [m for m in local_models if not m.startswith(EMBED_MODEL)]
@@ -128,6 +134,7 @@ def get_status():
         "embed_ready": embed_ready,
         "running_models": running_models,
         "cloud_ready": bool(DEEPSEEK_API_KEY and DEEPSEEK_API_KEY.startswith("sk-")),
+        "check_ms": round((time.time() - t0) * 1000, 1),
     }
 
 

@@ -15,7 +15,7 @@
 - **🤖 离线 Agentic RAG（v2.2 新增）**：为本地 `qwen2.5:7b` 与云端 DeepSeek 统一接入原生 OpenAI Function Calling 工具调用，由大模型自主决策调用本机时间、**安全 AST 数学计算器**（免疫 `eval` 注入）及 **`bge-m3` 语义向量知识库**，工具调用过程以 Markdown 引用徽章实时可视化流式展示。
 - **💬 多会话窗口管理（v2.0 新增）**：基于 SQLite 双表关联（`sessions` + `messages`）与无损自动迁移，支持像 ChatGPT 一样新建/切换/多表联动删除多个独立记忆窗口，首句提问自动生成会话标题。
 - **🖥️ 本地 GPU ⇄ ☁️ 云端 API 双引擎热切换**：统一 OpenAI 流式协议路由，无需改代码即可在本地 Ollama（免费、隐私、断网可用）与云端 DeepSeek 之间一键切换并同台对比。
-- **📊 实时推理性能监控（Telemetry）**：后端流式解析时精准记录每条回复的 **首字延迟（TTFT）**、**总耗时** 与 **生成速度（tokens/s）** 写入 SQLite，同时通过 `/status` 实时展示本机 Ollama 显存热驻留状态（VRAM MB）。
+- **📊 实时推理性能监控 & 异步并发巡检（v2.3 升级）**：后端流式解析时精准记录每条回复的 **首字延迟（TTFT）**、**总耗时** 与 **生成速度（tokens/s）** 写入 SQLite；`/status` 接口基于 **`async def` + `httpx.AsyncClient` + `asyncio.gather`** 并发检测本地模型清单与显存热驻留状态（VRAM MB）。
 - **🧠 真·纯离线语义向量 RAG 知识库**：
   - 使用本地 **`bge-m3`**（1024 维，仅占 ~363 MB 显存）将上传的 `.pdf` / `.txt` / `.md` 切片向量化存入 SQLite；
   - 纯 Python 实现**余弦相似度检索（Cosine Similarity）**与动态相似度阈值过滤（`min_score=0.45`），即使问题与文档 **0 字重合** 也能按语义精准召回并附带来源文件引用。
